@@ -1,0 +1,8 @@
+# Clips live outside the repo so personal captures never end up in a commit.
+archive_dir = "~/highlighter"
+
+refine_window_seconds = 6
+toast_seconds = 1.0
+
+# strftime pattern for the timestamp line under each entry.
+timestamp_format = "%b %d, %-I:%M %p %Y"

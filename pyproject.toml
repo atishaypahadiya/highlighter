@@ -1,0 +1,27 @@
+[project]
+name = "highlighter"
+version = "0.1.0"
+description = "Option+A to clip highlighted text or copied images into a local Markdown archive"
+requires-python = ">=3.11"
+dependencies = [
+    "pyobjc-framework-Quartz>=10",
+    "pyobjc-framework-Cocoa>=10",
+    "pyobjc-framework-ApplicationServices>=10",
+]
+
+[project.scripts]
+highlighter = "highlighter.daemon:main"
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["highlighter"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
