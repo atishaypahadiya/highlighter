@@ -56,17 +56,20 @@ def accessibility_granted(prompt: bool) -> bool:
     return bool(AXIsProcessTrustedWithOptions({kAXTrustedCheckOptionPrompt: prompt}))
 
 
-def print_setup_help() -> None:
-    terminals = {"Apple_Terminal": "Terminal", "iTerm.app": "iTerm", "vscode": "Visual Studio Code"}
-    host = os.environ.get("TERM_PROGRAM", "")
-    host = terminals.get(host, host or "your terminal app")
+def print_setup_help(waiting: bool) -> None:
+    if waiting:
+        where = "Turn on \"Python\" in the list (it may be listed as python3.13)."
+        after = "highlighter starts by itself within a few seconds of the switch going on."
+    else:
+        terminals = {"Apple_Terminal": "Terminal", "iTerm.app": "iTerm", "vscode": "Visual Studio Code"}
+        host = os.environ.get("TERM_PROGRAM", "")
+        where = f"Turn on {terminals.get(host, host or 'your terminal app')} in the list."
+        after = "Then run highlighter again."
     print(
         "highlighter needs Accessibility permission to see Option+A and read selected text.\n\n"
-        "  1. Open System Settings → Privacy & Security → Accessibility\n"
-        f"     (open 'x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility')\n"
-        f"  2. Turn on the app running highlighter: {host} when run from a terminal,\n"
-        f"     or {Path(sys.executable).resolve()} when run as a login agent.\n"
-        "  3. Run highlighter again.\n",
+        "  1. Open System Settings → Privacy & Security → Accessibility.\n"
+        f"  2. {where}\n"
+        f"  3. {after}\n",
         file=sys.stderr,
     )
 
@@ -123,7 +126,9 @@ class Highlighter:
         clip = capture.grab(source.pid, prefer_copy=source.is_browser)
 
         if clip.text:
-            self.save_text(parsers.clean(clip.text, source.label), source.label, now, pressed)
+            content = parsers.clean(clip.text, source.label, source.url)
+            url = parsers.source_link(source.label, source.url, clip.html, content)
+            self.save_text(content, source.label, url, now, pressed)
             return
         png, from_clipboard = clip.png, False
         if png is None:
@@ -136,11 +141,12 @@ class Highlighter:
             self.notify("Already saved")
             return
         markdown = self.archive.save_image(png, source.label, now)
-        self.last, self.last_image = self.archive.add(markdown, source.label, now), digest
+        url = parsers.source_link(source.label, source.url, None, "")
+        self.last, self.last_image = self.archive.add(markdown, source.label, now, url), digest
         self.last_at = pressed
         self.notify(f"Saved · {source.label}")
 
-    def save_text(self, content: str, app: str, now: datetime, pressed: float) -> None:
+    def save_text(self, content: str, app: str, url: str | None, now: datetime, pressed: float) -> None:
         prev = self.last
         refine = (
             prev is not None
@@ -149,7 +155,10 @@ class Highlighter:
             and pressed - self.last_at <= self.config.refine_window_seconds
             and is_refinement(prev.content, content)
         )
-        self.last = self.archive.replace(prev, content) if refine else self.archive.add(content, app, now)
+        if refine:
+            self.last = self.archive.replace(prev, content, url)
+        else:
+            self.last = self.archive.add(content, app, now, url)
         self.last_at = pressed
         self.notify(f"Saved · {app}")
 
@@ -159,7 +168,7 @@ class Highlighter:
             kCGSessionEventTap, kCGHeadInsertEventTap, kCGEventTapOptionDefault, mask, self.on_event, None
         )
         if self.tap is None:
-            print_setup_help()
+            print_setup_help(waiting=False)
             sys.exit(EX_CONFIG)
         source = CFMachPortCreateRunLoopSource(None, self.tap, 0)
         CFRunLoopAddSource(CFRunLoopGetMain(), source, kCFRunLoopCommonModes)
@@ -180,7 +189,7 @@ def install() -> None:
         "ProgramArguments": [sys.executable, "-m", "highlighter.daemon", "run"],
         "WorkingDirectory": str(Path(__file__).resolve().parent.parent),
         "RunAtLoad": True,
-        # Missing permission exits non-zero, so launchd retries and picks up the grant on its own.
+        # Restart after a crash, but not after a clean quit.
         "KeepAlive": {"SuccessfulExit": False},
         "ThrottleInterval": 30,
         "StandardErrorPath": str(log),
@@ -211,9 +220,16 @@ def main() -> None:
     if args.command == "uninstall":
         return uninstall()
 
-    if not accessibility_granted(prompt=sys.stdin.isatty()):
-        print_setup_help()
-        sys.exit(EX_CONFIG)
+    if not accessibility_granted(prompt=True):
+        waiting = not sys.stdin.isatty()
+        print_setup_help(waiting)
+        if not waiting:
+            sys.exit(EX_CONFIG)
+        # As a login agent nobody is there to rerun it, so wait for the grant instead of exiting;
+        # prompting once per start also puts Python in the Accessibility list to switch on.
+        while not accessibility_granted(prompt=False):
+            time.sleep(5)
+        print("Accessibility granted.", file=sys.stderr)
     Highlighter(load(args.config)).run()
 
 

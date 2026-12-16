@@ -16,4 +16,4 @@ Press Option+A again within 6 seconds with a longer or shifted selection, and it
 
 ## X posts
 
-Clips from x.com keep only the `@handle` and the post, without the display name or timestamp.
+Clips from x.com keep only the `@handle` and the post, with a link back to the post.

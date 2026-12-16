@@ -119,9 +119,30 @@ def _header_at(lines: list[str], i: int) -> tuple[str, int] | None:
     return handle, when + 1
 
 
-def clean_x_post(text: str) -> str:
+def _page_author(tab_url: str | None) -> str | None:
+    match = _STATUS_PATH.match(urlparse(tab_url).path) if tab_url else None
+    return match.group(1).lower() if match else None
+
+
+def _drop_leading_name(lines: list[str], tab_url: str | None) -> list[str]:
+    """Drop the name from the `Name / @handle` header X copies for the main post on its own page.
+
+    That header has no `· time` line, so it looks just like a sentence followed by an @mention
+    on its own line; only a tab showing that handle's post tells the two apart.
+    """
+    first = _next_filled(lines, 0)
+    second = _next_filled(lines, first + 1)
+    if second >= len(lines) or _HANDLE.match(lines[first].strip()):
+        return lines
+    handle = lines[second].strip()
+    if _HANDLE.match(handle) and handle[1:].lower() == _page_author(tab_url):
+        return lines[second:]
+    return lines
+
+
+def clean_x_post(text: str, tab_url: str | None = None) -> str:
     """Collapse each `Name / @handle / · / time` header to `@handle`, so threads clean too."""
-    lines = text.replace("\r\n", "\n").split("\n")
+    lines = _drop_leading_name(text.replace("\r\n", "\n").split("\n"), tab_url)
     out: list[str] = []
     i = 0
     while i < len(lines):
@@ -144,6 +165,34 @@ def clean_x_post(text: str) -> str:
     return "\n".join(out).strip()
 
 
-def clean(text: str, label: str) -> str:
+def clean(text: str, label: str, tab_url: str | None = None) -> str:
     text = text.replace("\r\n", "\n").strip()
-    return clean_x_post(text) if label == "X" else text
+    return clean_x_post(text, tab_url) if label == "X" else text
+
+
+_STATUS_PATH = re.compile(r"^/([A-Za-z0-9_]{1,15})/status/(\d+)")
+_STATUS_HREF = re.compile(
+    r'href="(?:https?://(?:www\.|mobile\.)?(?:x|twitter)\.com)?/([A-Za-z0-9_]{1,15})/status/(\d+)'
+)
+
+
+def _status_url(user: str, post_id: str) -> str:
+    return f"https://x.com/{user}/status/{post_id}"
+
+
+def source_link(label: str, tab_url: str | None, html: str | None, content: str) -> str | None:
+    """Where a clip came from: the post itself for X, the page for other sites, nothing for apps."""
+    if label != "X":
+        return tab_url
+    first = content.split("\n", 1)[0].strip()
+    handle = first[1:].lower() if _HANDLE.match(first) else None
+    # The copied HTML carries each post's timestamp link; matching the handle skips links
+    # inside the post, like a quoted post, that belong to someone else.
+    if handle:
+        for user, post_id in _STATUS_HREF.findall(html or ""):
+            if user.lower() == handle:
+                return _status_url(user, post_id)
+    match = _STATUS_PATH.match(urlparse(tab_url).path) if tab_url else None
+    if match and handle in (None, match.group(1).lower()):
+        return _status_url(*match.groups())
+    return None

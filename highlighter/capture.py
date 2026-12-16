@@ -6,6 +6,7 @@ from AppKit import (
     NSBitmapImageRep,
     NSPasteboard,
     NSPasteboardItem,
+    NSPasteboardTypeHTML,
     NSPasteboardTypePNG,
     NSPasteboardTypeString,
     NSPasteboardTypeTIFF,
@@ -40,6 +41,7 @@ IMAGE_TYPES = [NSPasteboardTypePNG, NSPasteboardTypeTIFF, "public.jpeg", "public
 class Clip:
     text: str | None = None
     png: bytes | None = None
+    html: str | None = None
 
 
 def ax_selected_text(pid: int) -> str | None:
@@ -117,7 +119,8 @@ def copy_selection(timeout: float = 0.5) -> Clip:
     try:
         text = pb.stringForType_(NSPasteboardTypeString)
         if text and str(text).strip():
-            return Clip(text=str(text))
+            html = pb.stringForType_(NSPasteboardTypeHTML)
+            return Clip(text=str(text), html=str(html) if html else None)
         return Clip(png=png_from(pb))
     finally:
         _restore(pb, saved)

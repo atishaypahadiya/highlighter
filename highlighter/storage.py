@@ -14,6 +14,9 @@ MONTHS = [
 # headings from being mistaken for a day boundary.
 _DAY_HEADING = re.compile(r"^## (Mon|Tue|Wed|Thu|Fri|Sat|Sun), [A-Z][a-z]{2} \d{2}$")
 
+# Dashes, not backticks: a line of backticks opens a Markdown code block and swallows the clips after it.
+SEPARATOR = "-" * 80
+
 
 @dataclass(frozen=True)
 class Entry:
@@ -22,6 +25,7 @@ class Entry:
     app: str
     content: str
     at: datetime
+    url: str | None = None
 
 
 def safe_name(name: str) -> str:
@@ -46,7 +50,8 @@ def _insert(doc: str, heading: str, block: str) -> str:
     while section and not section[-1].strip():
         section.pop()
     rest = lines[end:]
-    return "\n".join(section + ["", block] + ([""] + rest if rest else [])) + "\n"
+    divider = ["", SEPARATOR] if len(section) > start + 1 else []
+    return "\n".join(section + divider + ["", block] + ([""] + rest if rest else [])) + "\n"
 
 
 def _write_atomic(path: Path, text: str) -> None:
@@ -67,25 +72,27 @@ class Archive:
         month = f"{at.month:02d}-{MONTHS[at.month]}"
         return self.root / safe_name(app) / f"{at:%Y}" / month / f"W{at:%W}.md"
 
-    def render(self, content: str, app: str, at: datetime) -> str:
-        return f'{content}\n\n"{at.strftime(self.timestamp_format)}" "{app}"'
+    def render(self, content: str, app: str, at: datetime, url: str | None = None) -> str:
+        meta = f'"{at.strftime(self.timestamp_format)}" "{app}"'
+        return f"{content}\n\n{meta} <{url}>" if url else f"{content}\n\n{meta}"
 
-    def add(self, content: str, app: str, at: datetime) -> Entry:
+    def add(self, content: str, app: str, at: datetime, url: str | None = None) -> Entry:
         path = self.week_file(app, at)
-        block = self.render(content, app, at)
+        block = self.render(content, app, at, url)
         doc = path.read_text() if path.exists() else ""
         _write_atomic(path, _insert(doc, day_heading(at), block))
-        return Entry(path, block, app, content, at)
+        return Entry(path, block, app, content, at, url)
 
-    def replace(self, entry: Entry, content: str) -> Entry:
+    def replace(self, entry: Entry, content: str, url: str | None = None) -> Entry:
         """Rewrite a previous entry in place, keeping its original timestamp."""
+        url = url or entry.url
         doc = entry.path.read_text() if entry.path.exists() else ""
         idx = doc.rfind(entry.block)
         if idx < 0:
-            return self.add(content, entry.app, entry.at)
-        block = self.render(content, entry.app, entry.at)
+            return self.add(content, entry.app, entry.at, url)
+        block = self.render(content, entry.app, entry.at, url)
         _write_atomic(entry.path, doc[:idx] + block + doc[idx + len(entry.block):])
-        return Entry(entry.path, block, entry.app, content, entry.at)
+        return Entry(entry.path, block, entry.app, content, entry.at, url)
 
     def save_image(self, png: bytes, app: str, at: datetime) -> str:
         assets = self.root / "assets"
