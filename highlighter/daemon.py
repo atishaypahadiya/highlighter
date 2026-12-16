@@ -4,6 +4,7 @@ import os
 import plistlib
 import queue
 import subprocess
+import sysconfig
 import sys
 import threading
 import time
@@ -41,7 +42,7 @@ from Quartz import (
 )
 
 from . import capture, parsers
-from .config import Config, load
+from .config import Config, enclosing_repo, load
 from .storage import Archive, Entry, is_refinement
 from .toast import Toast
 
@@ -58,7 +59,7 @@ def accessibility_granted(prompt: bool) -> bool:
 
 def print_setup_help(waiting: bool) -> None:
     if waiting:
-        where = "Turn on \"Python\" in the list (it may be listed as python3.13)."
+        where = f"Add and turn on {_gui_python().parents[2]} (shown as \"Python\")."
         after = "highlighter starts by itself within a few seconds of the switch going on."
     else:
         terminals = {"Apple_Terminal": "Terminal", "iTerm.app": "iTerm", "vscode": "Visual Studio Code"}
@@ -67,7 +68,8 @@ def print_setup_help(waiting: bool) -> None:
         after = "Then run highlighter again."
     print(
         "highlighter needs Accessibility permission to see Option+A and read selected text.\n\n"
-        "  1. Open System Settings → Privacy & Security → Accessibility.\n"
+        "  1. Open System Settings → Privacy & Security → System & App Protection Override\n"
+        "     (Accessibility on macOS before 27.3).\n"
         f"  2. {where}\n"
         f"  3. {after}\n",
         file=sys.stderr,
@@ -181,13 +183,25 @@ class Highlighter:
         AppHelper.runConsoleEventLoop(installInterrupt=True)
 
 
+def _gui_python() -> Path:
+    """The framework's Python.app executable, which is what the permission switch is granted to."""
+    app = Path(sys.base_prefix) / "Resources/Python.app/Contents/MacOS/Python"
+    return app if app.exists() else Path(sys.executable)
+
+
 def install() -> None:
     PLIST.parent.mkdir(parents=True, exist_ok=True)
     log = Path.home() / "Library/Logs/highlighter.log"
+    project = Path(__file__).resolve().parent.parent
+    python = _gui_python()
     plist = {
         "Label": LABEL,
-        "ProgramArguments": [sys.executable, "-m", "highlighter.daemon", "run"],
-        "WorkingDirectory": str(Path(__file__).resolve().parent.parent),
+        # launchd makes the program it spawns responsible for permissions. The venv's python is
+        # a stub macOS checks separately from Python.app, so start Python.app directly and hand
+        # it the venv's packages instead.
+        "ProgramArguments": [str(python), "-m", "highlighter.daemon", "run"],
+        "EnvironmentVariables": {"PYTHONPATH": f"{project}:{sysconfig.get_paths()['purelib']}"},
+        "WorkingDirectory": str(project),
         "RunAtLoad": True,
         # Restart after a crash, but not after a clean quit.
         "KeepAlive": {"SuccessfulExit": False},
@@ -200,7 +214,7 @@ def install() -> None:
     subprocess.run(["launchctl", "bootout", f"gui/{uid}", str(PLIST)], capture_output=True)
     subprocess.run(["launchctl", "bootstrap", f"gui/{uid}", str(PLIST)], check=True)
     print(f"Installed {PLIST}\nLogs: {log}")
-    print(f"Grant Accessibility to {Path(sys.executable).resolve()} if it isn't already.")
+    print(f"If it isn't allowed yet, add {python.parents[2]} under System & App Protection Override.")
 
 
 def uninstall() -> None:
@@ -220,6 +234,12 @@ def main() -> None:
     if args.command == "uninstall":
         return uninstall()
 
+    config = load(args.config)
+    # Clips are personal; inside a repo one `git add .` would publish them.
+    if repo := enclosing_repo(config.archive_dir):
+        print(f"Refusing to start: archive_dir {config.archive_dir} is inside the Git repo {repo}.", file=sys.stderr)
+        sys.exit(EX_CONFIG)
+
     if not accessibility_granted(prompt=True):
         waiting = not sys.stdin.isatty()
         print_setup_help(waiting)
@@ -230,7 +250,7 @@ def main() -> None:
         while not accessibility_granted(prompt=False):
             time.sleep(5)
         print("Accessibility granted.", file=sys.stderr)
-    Highlighter(load(args.config)).run()
+    Highlighter(config).run()
 
 
 if __name__ == "__main__":

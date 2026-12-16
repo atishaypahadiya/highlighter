@@ -23,3 +23,9 @@ def load(path: Path | None = None) -> Config:
         toast_seconds=float(raw.get("toast_seconds", 1.0)),
         timestamp_format=raw.get("timestamp_format", Config.timestamp_format),
     )
+
+
+def enclosing_repo(path: Path) -> Path | None:
+    """The Git work tree containing `path`, if any."""
+    path = path.expanduser().resolve()
+    return next((p for p in (path, *path.parents) if (p / ".git").exists()), None)
